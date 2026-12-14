@@ -6,6 +6,7 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
     {
         public Renderer Renderer {get;private set;} public Transform VisualRoot {get;private set;}
         private Material[] original;private Material material;private LowerDisplaySurfaceProfile profile;
+        private Texture liveTexture;
         public bool Bind(Transform aircraft,LowerDisplaySurfaceProfile profile,RenderTexture texture)
         {
             this.profile=profile;if(aircraft==null||profile==null)return false;
@@ -13,7 +14,12 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
             if(VisualRoot==null)return false;var target=VisualRoot.Find(profile.RendererPath);Renderer=target==null?null:target.GetComponent<Renderer>();
             if(Renderer==null)return false;original=Renderer.sharedMaterials;if(profile.MaterialIndex<0||profile.MaterialIndex>=original.Length)return false;
             var shader=Shader.Find("FlightSim/Lower Display Unlit");if(shader==null)return false;
-            material=new Material(shader){name="Lower Display Live (Runtime)",mainTexture=texture};var replacement=(Material[])original.Clone();replacement[profile.MaterialIndex]=material;Renderer.sharedMaterials=replacement;return true;
+            liveTexture=texture;material=new Material(shader){name="Lower Display Live (Runtime)",mainTexture=texture};var replacement=(Material[])original.Clone();replacement[profile.MaterialIndex]=material;Renderer.sharedMaterials=replacement;return true;
+        }
+        // Blank only the screen material; its renderer may also contain cockpit geometry.
+        public void SetContentVisible(bool visible)
+        {
+            if(material!=null)material.mainTexture=visible?liveTexture:Texture2D.blackTexture;
         }
         public bool TryHit(Ray ray,out Vector2 pixel)
         {

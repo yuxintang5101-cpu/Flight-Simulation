@@ -4,7 +4,9 @@
   "references": [
     "FlightSim.Contracts",
     "FlightSim.Presentation",
-    "FlightSim.Data"
+    "FlightSim.Data",
+    "FlightSim.Unity",
+    "UnityEngine.UI"
   ],
   "includePlatforms": [
     "Editor"

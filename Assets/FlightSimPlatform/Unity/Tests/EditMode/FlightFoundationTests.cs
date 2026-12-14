@@ -18,6 +18,24 @@ namespace FlightSim.Platform.Unity.Tests.EditMode
             var profile=new PilotControlProfile{DisplayButtons=null};profile.Axes[0].Minimum=-.75f;profile.Buttons[2].ControlPath="button8";profile.EnsureShape();
             Assert.That(profile.DisplayButtons.Length,Is.EqualTo(11));Assert.That(profile.Axes[0].Minimum,Is.EqualTo(-.75f));Assert.That(profile.Buttons[2].ControlPath,Is.EqualTo("button8"));
         }
+        [Test] public void LegacyProfileKeepsExistingButtonsWhenPrimarySystemsBindingIsAdded()
+        {
+            var legacyButtons=new HardwareBinding[12];for(int i=0;i<legacyButtons.Length;i++)legacyButtons[i]=new HardwareBinding();
+            legacyButtons[(int)PilotAction.WeaponRelease].ControlPath="trigger";
+            var profile=new PilotControlProfile{Buttons=legacyButtons};profile.EnsureShape();
+            Assert.That(profile.Buttons.Length,Is.EqualTo(Enum.GetValues(typeof(PilotAction)).Length));
+            Assert.That(profile.Buttons[(int)PilotAction.WeaponRelease].ControlPath,Is.EqualTo("trigger"));
+            Assert.That(profile.Buttons[(int)PilotAction.PrimarySystems],Is.Not.Null);
+        }
+        [Test] public void LegacyWarthogWeaponBindingsMoveReleaseFromTriggerToS2()
+        {
+            var profile=new PilotControlProfile();
+            profile.Buttons[(int)PilotAction.WeaponRelease]=new HardwareBinding{VendorId=PilotInputRouter.ThrustmasterVendor,ProductId=PilotInputRouter.WarthogStick,ControlPath="trigger"};
+            profile.Buttons[(int)PilotAction.Weapon]=new HardwareBinding{VendorId=PilotInputRouter.ThrustmasterVendor,ProductId=PilotInputRouter.WarthogStick,ControlPath="button2"};
+            Assert.That(PilotInputRouter.MigrateLegacyWarthogWeaponBindings(profile),Is.True);
+            Assert.That(profile.Buttons[(int)PilotAction.WeaponRelease].ControlPath,Is.EqualTo("button2"));
+            Assert.That(profile.Buttons[(int)PilotAction.Weapon].ExplicitlyUnbound,Is.True);
+        }
         [Test] public void DisplayFocusConsumesButtonsButKeepsFlightAxes()
         {
             InputSystem.RegisterLayout<Gamepad>("MfdInputIsolationPad");var device=(Gamepad)InputSystem.AddDevice("MfdInputIsolationPad");var go=new GameObject("Display input isolation");
@@ -33,6 +51,18 @@ namespace FlightSim.Platform.Unity.Tests.EditMode
                 router.SetDisplayFocus(false);Assert.That(router.Held(PilotAction.WeaponRelease),Is.False,"The close frame must not leak its held button into flight controls.");
             }
             finally{if(device.added)InputSystem.RemoveDevice(device);InputSystem.RemoveLayout("MfdInputIsolationPad");UnityEngine.Object.DestroyImmediate(go);}
+        }
+        [Test] public void MaintainedSwitchTogglesOnBothEdges()
+        {
+            InputSystem.RegisterLayout<Gamepad>("MaintainedSwitchPad");var device=(Gamepad)InputSystem.AddDevice("MaintainedSwitchPad");var go=new GameObject("Maintained switch input");
+            try
+            {
+                var router=go.AddComponent<PilotInputRouter>();if(router.Profile==null)typeof(PilotInputRouter).GetMethod("Awake",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(router,null);
+                router.Profile.Mode=PilotInputMode.Hotas;router.Profile.Buttons[(int)PilotAction.MasterArm]=new HardwareBinding{Layout=device.layout,ControlPath="buttonSouth"};InputSystem.Update();
+                InputSystem.QueueStateEvent(device,new GamepadState().WithButton(GamepadButton.South));InputSystem.Update();Assert.That(router.Toggled(PilotAction.MasterArm),Is.True);
+                InputSystem.QueueStateEvent(device,new GamepadState());InputSystem.Update();Assert.That(router.Toggled(PilotAction.MasterArm),Is.True);
+            }
+            finally{if(device.added)InputSystem.RemoveDevice(device);InputSystem.RemoveLayout("MaintainedSwitchPad");UnityEngine.Object.DestroyImmediate(go);}
         }
         [TestCase(-1,-1)] [TestCase(0,0)] [TestCase(1,1)] [TestCase(.01f,0)]
         public void BipolarCalibrationPreservesRangeAndDeadZone(float raw,float expected)

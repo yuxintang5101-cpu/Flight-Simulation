@@ -27,7 +27,7 @@ namespace FlightSim.Platform.Presentation
         private static readonly Color Muted = new Color(.51f, .64f, .7f, 1);
         private static readonly Color White = new Color(.89f, .95f, .97f, 1);
         private static readonly string[] AxisNames = { "俯仰 / PITCH", "横滚 / ROLL", "方向舵 / YAW", "左油门 / THROTTLE L", "右油门 / THROTTLE R", "轮刹 / BRAKE" };
-        private static readonly string[] ActionNames = { "切换视角", "起落架", "减速板（按住）", "轮刹（按住）", "启动发动机（按住）", "切换目标", "切换武器", "主武器开关", "武器释放", "自动 / 手动", "方向舵左（按住）", "方向舵右（按住）" };
+        private static readonly string[] ActionNames = { "切换视角", "起落架", "减速板（按住）", "轮刹（按住）", "启动发动机（按住）", "切换目标", "切换武器", "主武器开关", "武器释放", "任务 AI / 手动", "方向舵左（按住）", "方向舵右（按住）", "航电系统开关（安全）" };
         private static readonly string[] DisplayActionNames = { "打开 / 关闭下显示器", "焦点上", "焦点下", "焦点左", "焦点右", "确认", "返回", "下一显示页", "上一显示页", "缩小地图范围", "扩大地图范围" };
 
         public FlightSessionController Session => session;
@@ -43,6 +43,8 @@ namespace FlightSim.Platform.Presentation
             if (FindObjectOfType<EventSystem>() == null) new GameObject("FlightShellEventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
             session.ScreenChanged += Rebuild;
             session.Input.Changed += OnInputChanged;
+            var hatCursor = GetComponent<HatInterfaceCursor>() ?? gameObject.AddComponent<HatInterfaceCursor>();
+            hatCursor.Initialize(session);
             Rebuild();
         }
         private void OnInputChanged() { if(session.Screen==FlightScreen.Controls) Rebuild(); }
@@ -204,7 +206,7 @@ namespace FlightSim.Platform.Presentation
             string[] sources={"双油门平均","左油门","右油门"};
             for(int i=0;i<3;i++){int source=i;Button(panel,sources[i],28+i*231,82,214,43,()=>{router.Profile.Throttle=(ThrottleSelection)source;router.Save();Rebuild();},(int)router.Profile.Throttle==i);}
             Button(panel,"鼠标操纵飞机："+(router.Profile.MouseFlightControl?"开启":"关闭"),28,154,670,45,()=>{router.Profile.MouseFlightControl=!router.Profile.MouseFlightControl;router.Save();Rebuild();});
-            Label(panel,"键盘：↑↓ 俯仰  A/D 横滚  Q/E 方向舵  W/S 油门\nSpace 轮刹  B 减速板  P 系统电源  I 启动  G 起落架\nC 视角  Tab 目标  X 武器  M 主武器  Ctrl 发射  F8 自动",755,28,681,155,21,Muted);
+            Label(panel,"键盘：↑↓ 俯仰  A/D 横滚  Q/E 方向舵  W/S 油门\nSpace 轮刹  B 减速板  P 航电开关  I 启动  G 起落架\nC 视角  Tab 目标  X 武器  M 主武器  Ctrl 发射  F8 任务 AI",755,28,681,155,21,Muted);
             var terrain=session.Host.GetComponent<LocalTerrainEnvironment>();
             if(terrain!=null)Button(panel,"场景数据："+terrain.Status+"  /  切换",28,220,670,42,()=>{terrain.SetLocalCache(!terrain.UsesLocalCache);Rebuild();});
             Label(panel,"本地模式无需网络；在线模式需要可用的 Cesium 授权。\n飞行中 ESC 暂停，可预览爆炸 / 火焰。",755,215,681,54,16,Muted);
@@ -222,7 +224,7 @@ namespace FlightSim.Platform.Presentation
                 Button(row,"绑定",554,6,80,36,()=>router.BeginDisplayLearning(index));
                 Button(row,"清除",642,6,73,36,()=>{router.ClearDisplayBinding(index);Rebuild();});
             }
-            Label(surface,"F6 打开 / 关闭 · 方向键移动 · Enter 确认\nBackspace 返回 · PgUp/PgDn 切页 · +/- 缩放",820,640,710,62,17,Muted);
+            Label(surface,"HAT 切换白色选中框 · button2 确认 · button3 返回\nF6 / button19：下屏 → 主屏 → 退出焦点导航",820,640,710,62,17,Muted);
         }
         private void BuildFlight()
         {

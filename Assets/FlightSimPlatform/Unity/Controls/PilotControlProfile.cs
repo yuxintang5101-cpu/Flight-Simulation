@@ -7,7 +7,7 @@ namespace FlightSim.Platform.Unity.Controls
     public enum PilotInputMode { Automatic, KeyboardMouse, Hotas }
     public enum ThrottleSelection { Average, Left, Right }
     public enum FlightAxis { Pitch, Roll, Yaw, LeftThrottle, RightThrottle, WheelBrake }
-    public enum PilotAction { Camera, LandingGear, SpeedBrake, WheelBrake, EngineStart, Target, Weapon, MasterArm, WeaponRelease, Automation, YawLeft, YawRight }
+    public enum PilotAction { Camera, LandingGear, SpeedBrake, WheelBrake, EngineStart, Target, Weapon, MasterArm, WeaponRelease, Automation, YawLeft, YawRight, PrimarySystems }
     public enum DisplayAction { ToggleFocus, Up, Down, Left, Right, Confirm, Back, NextPage, PreviousPage, ZoomIn, ZoomOut }
 
     [Serializable]
@@ -57,6 +57,8 @@ namespace FlightSim.Platform.Unity.Controls
     public sealed class PilotControlProfile
     {
         public int SchemaVersion = 1;
+        public int WarthogPresetVersion;
+        public int HatCursorMappingVersion;
         public string Name = "HOTAS WARTHOG";
         public PilotInputMode Mode = PilotInputMode.Automatic;
         public ThrottleSelection Throttle = ThrottleSelection.Average;
@@ -68,8 +70,14 @@ namespace FlightSim.Platform.Unity.Controls
         public static bool IsUnipolar(FlightAxis axis) => axis == FlightAxis.LeftThrottle || axis == FlightAxis.RightThrottle || axis == FlightAxis.WheelBrake;
         public void EnsureShape()
         {
-            if (Axes == null || Axes.Length != 6) Axes = CreateAxes();
-            if (Buttons == null || Buttons.Length != 12) Buttons = CreateButtons();
+            if (Axes == null || Axes.Length != Enum.GetValues(typeof(FlightAxis)).Length) {
+                var previous = Axes; Axes = CreateAxes();
+                if (previous != null) Array.Copy(previous, Axes, Math.Min(previous.Length, Axes.Length));
+            }
+            if (Buttons == null || Buttons.Length != Enum.GetValues(typeof(PilotAction)).Length) {
+                var previous = Buttons; Buttons = CreateButtons();
+                if (previous != null) Array.Copy(previous, Buttons, Math.Min(previous.Length, Buttons.Length));
+            }
             if (DisplayButtons == null || DisplayButtons.Length != 11) {
                 var previous = DisplayButtons; DisplayButtons = CreateDisplayButtons();
                 if(previous != null) Array.Copy(previous, DisplayButtons, Math.Min(previous.Length, DisplayButtons.Length));
@@ -80,9 +88,9 @@ namespace FlightSim.Platform.Unity.Controls
             if (!Enum.IsDefined(typeof(PilotInputMode), Mode)) Mode = PilotInputMode.Automatic;
             if (!Enum.IsDefined(typeof(ThrottleSelection), Throttle)) Throttle = ThrottleSelection.Average;
         }
-        private static AxisBinding[] CreateAxes() { var a = new AxisBinding[6]; for (int i = 0; i < a.Length; i++) a[i] = new AxisBinding(); return a; }
-        private static HardwareBinding[] CreateButtons() { var a = new HardwareBinding[12]; for (int i = 0; i < a.Length; i++) a[i] = new HardwareBinding(); return a; }
-        private static HardwareBinding[] CreateDisplayButtons() { var a = new HardwareBinding[11]; for (int i = 0; i < a.Length; i++) a[i] = new HardwareBinding(); return a; }
+        private static AxisBinding[] CreateAxes() { var a = new AxisBinding[Enum.GetValues(typeof(FlightAxis)).Length]; for (int i = 0; i < a.Length; i++) a[i] = new AxisBinding(); return a; }
+        private static HardwareBinding[] CreateButtons() { var a = new HardwareBinding[Enum.GetValues(typeof(PilotAction)).Length]; for (int i = 0; i < a.Length; i++) a[i] = new HardwareBinding(); return a; }
+        private static HardwareBinding[] CreateDisplayButtons() { var a = new HardwareBinding[Enum.GetValues(typeof(DisplayAction)).Length]; for (int i = 0; i < a.Length; i++) a[i] = new HardwareBinding(); return a; }
     }
 
     public static class PilotProfileStorage

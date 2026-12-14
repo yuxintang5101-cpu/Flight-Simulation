@@ -51,14 +51,16 @@ namespace FlightSim.Platform.Unity
         {
             if (Host == null) return;
             if (UnityEngine.Input.GetKeyDown(KeyCode.Escape))
-            {
+                Back();
+        }
+        public void Back()
+        {
                 if (Input.IsListening || Input.IsCalibrating) { Input.CancelLearning(); return; }
                 if(Screen == FlightScreen.Flying && DisplayEscapeHandler != null && DisplayEscapeHandler()) return;
                 if (Screen == FlightScreen.Flying) Show(FlightScreen.Paused);
                 else if (Screen == FlightScreen.Paused) Show(FlightScreen.Flying);
                 else if (Screen == FlightScreen.Controls) Show(controlsReturn);
                 else if (Screen != FlightScreen.Home) Home();
-            }
         }
         public void Show(FlightScreen next)
         {
@@ -73,6 +75,7 @@ namespace FlightSim.Platform.Unity
         {
             if (activeSession && !reportSaved) SaveReport("Ended", "返回主菜单");
             activeSession = false;
+            Host?.ExitExperiment();
             LastError = "";
             Show(FlightScreen.Home);
         }
@@ -99,14 +102,47 @@ namespace FlightSim.Platform.Unity
             SessionGeneration++; BeginSession(mission.DisplayName);
             return true;
         }
+        public CommandResult EnterPitchExperiment(FlightExperimentBaseline baseline)
+        {
+            if (Host == null) return CommandResult.Rejected(3080, "飞行服务尚未就绪。");
+            if (baseline == null || !baseline.TryValidate(out string _))
+                return CommandResult.Rejected(3081, "实验初始状态配置无效。");
+            bool reuseSession = activeSession && !reportSaved && Host.IsInExperiment;
+            // Archive mission results before the fresh experimental service replaces the aircraft.
+            if (!reuseSession && activeSession && !reportSaved) SaveReport("Ended", "进入俯仰角标定实验");
+            CommandResult result = Host.PrepareExperiment(baseline);
+            if (!result.Accepted) { Fail(result.Message); return result; }
+            IsFreeFlight = true;
+            selectedMission = null;
+            selectedAutomated = false;
+            FreePreset = StartupPreset.Airborne;
+            if (!reuseSession)
+            {
+                SessionGeneration++;
+                BeginSession("俯仰角标定实验");
+            }
+            else
+            {
+                CurrentTitle = "俯仰角标定实验";
+                LastError = "";
+                Show(FlightScreen.Flying);
+            }
+            return result;
+        }
         public void Restart()
         {
+            if (Host != null && Host.IsInExperiment)
+            {
+                EnterPitchExperiment(Host.PreparedExperimentBaseline);
+                return;
+            }
             if (activeSession && !reportSaved) SaveReport("Restarted", "重新开始");
             if (selectedMission != null) BeginMission(selectedMission, selectedAutomated); else BeginFreeFlight();
         }
         public void EndFlight()
         {
             if (activeSession && !reportSaved) SaveReport("Ended", "用户结束飞行");
+            Host?.ExitExperiment();
             Show(FlightScreen.Debrief);
         }
         private void BeginSession(string title)
@@ -136,7 +172,7 @@ namespace FlightSim.Platform.Unity
             };
             try
             {
-                string directory = Path.Combine(Application.persistentDataPath, "FlightSim", "Reports");
+                string directory = FlightSimOutputPaths.FlightReports;
                 Directory.CreateDirectory(directory);
                 ReportPath = Path.Combine(directory, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".json");
                 File.WriteAllText(ReportPath, JsonUtility.ToJson(LastReport, true));

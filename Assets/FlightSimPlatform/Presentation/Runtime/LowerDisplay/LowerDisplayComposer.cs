@@ -40,7 +40,7 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
             if(s.MenuSlot>=0)Menu();
             if(!string.IsNullOrEmpty(s.Dialog))Dialog();
             p.Overlay();
-            if(Focused){foreach(var hit in Hits)if(hit.Id==s.FocusId&&hit.Enabled){p.Box(hit.Bounds.x-3,hit.Bounds.y-3,hit.Bounds.width+6,hit.Bounds.height+6,C.White,3);break;}}
+            if(Focused){int index=LowerDisplayState.Navigate(Hits,s.FocusId,Vector2.zero);if(index>=0){var hit=Hits[index];s.FocusId=hit.Id;p.Box(hit.Bounds.x-3,hit.Bounds.y-3,hit.Bounds.width+6,hit.Bounds.height+6,C.White,3);}}
             string help=!string.IsNullOrEmpty(Notice)?Notice:HoverHelp;
             if(!string.IsNullOrEmpty(help)&&string.IsNullOrEmpty(s.Dialog)&&s.MenuSlot<0){p.Fill(340,889,1368,53,new Color(.01f,.065f,.05f,.98f));p.Text(1024,925,help,24,C.White,1,false,1330);}
             p.End();

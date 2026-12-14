@@ -94,6 +94,24 @@ namespace FlightSim.Platform.Unity.Tests.PlayMode
             display.Apply(MfdOperation.Check,1);session.Restart();yield return new WaitForSeconds(.1f);display.RenderNow();Assert.That(display.State.Checklist,Is.Empty,"A new free flight resets its checklist even when DataHub is reused.");
         }
         [UnityTest]
+        public IEnumerator OperationalAvionicsToggleKeepsAirborneFlightControlsAndEngineOnline()
+        {
+            SceneManager.LoadScene("FlightSim_KTEX_V2",LoadSceneMode.Single);yield return null;yield return null;
+            var session=Object.FindObjectOfType<FlightSessionController>();session.Input.Profile.Mode=PilotInputMode.KeyboardMouse;
+            session.FreePreset=StartupPreset.Airborne;Assert.That(session.BeginFreeFlight(),Is.True);yield return new WaitForSeconds(.2f);
+            Assert.That(session.Host.SetOperationalAvionicsEnabled(false),Is.True);yield return new WaitForSeconds(.2f);
+            var snapshot=session.Host.LatestSnapshot;
+            Assert.That(snapshot.Systems.Avionics.RadarEnabled,Is.False);
+            Assert.That(snapshot.Systems.Avionics.DataLinkEnabled,Is.False);
+            Assert.That(snapshot.Systems.Electrical.EssentialBusPowered,Is.True);
+            Assert.That(snapshot.Systems.FlightControls.FlightControlComputerEnabled,Is.True);
+            Assert.That(snapshot.Systems.Propulsion.EngineRunning,Is.True);
+            Assert.That(session.Host.SetOperationalAvionicsEnabled(true),Is.True);yield return new WaitForSeconds(.2f);
+            snapshot=session.Host.LatestSnapshot;
+            Assert.That(snapshot.Systems.Avionics.RadarEnabled,Is.True);
+            Assert.That(snapshot.Systems.Avionics.DataLinkEnabled,Is.True);
+        }
+        [UnityTest]
         public IEnumerator HardwarePressEventsStayInTheDisplayInputContext()
         {
             InputSystem.RegisterLayout<Gamepad>("MfdPlayModePad");var device=(Gamepad)InputSystem.AddDevice("MfdPlayModePad");var go=new GameObject("Input event validation");

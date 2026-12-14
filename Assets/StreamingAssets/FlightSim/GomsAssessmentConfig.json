@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 2,
+  "taskId": "basic-engagement",
+  "displayName": "基础任务评估（试运行）",
+  "modelVersion": "0.4-prepared-pitch-acquisition-v4-exploratory",
+  "pitchAcquisition": {
+    "enabled": true,
+    "participantId": "pilot-01",
+    "conditionId": "baseline-prepared",
+    "baseline": {
+      "initialPitchDeg": 0.0,
+      "trueAirspeedMps": 180.0,
+      "ellipsoidHeightM": 4265.0,
+      "headingDeg": 285.0,
+      "throttleNormalized": 0.68,
+      "internalFuelFraction": 0.70
+    },
+    "targetPitchDeg": 10.0,
+    "toleranceDeg": 1.0,
+    "rateToleranceDegPerS": 1.0,
+    "dwellTimeS": 0.75,
+    "timeoutS": 45.0,
+    "maxSampleGapS": 0.25,
+    "fittsASeconds": 3.4698125478805095,
+    "fittsBSecondsPerBit": 1.1280957341253197,
+    "coefficientsCalibrated": false,
+    "pixelsPerDegree": 9.2
+  },
+  "steps": [
+    {"id":"engine","label":"启动发动机","action":"engine.start","operators":"SWITCH + R1 + R2 + V_c","predictedTimeS":1.55,"required":false},
+    {"id":"avionics","label":"启用/检查航电","action":"avionics.toggle","operators":"M_psy + ES + B_s + R1 + R2 + V_c","predictedTimeS":0.85,"required":false},
+    {"id":"gear","label":"起飞后收起落架","action":"gear.up","operators":"M_psy + ES + V_c + cogn_cycle + B_s + R1 + R2 + H_s + V_c","predictedTimeS":1.25,"required":false},
+    {"id":"target","label":"选择并锁定目标","action":"target.select","operators":"ES + B_s + V_c + B_s + R1 + R2","predictedTimeS":1.15,"required":true},
+    {"id":"weapon","label":"选择武器","action":"weapon.select","operators":"M_psy + ES + B_s + R1 + R2 + V_c","predictedTimeS":0.75,"required":true},
+    {"id":"arm","label":"设置武器保险","action":"weapon.master_arm","operators":"M_psy + B_s + R1 + R2 + V_c","predictedTimeS":0.65,"required":true},
+    {"id":"release","label":"请求武器释放","action":"weapon.release","operators":"ES + V_c + B_s + R1 + R2","predictedTimeS":0.60,"required":true}
+  ]
+}

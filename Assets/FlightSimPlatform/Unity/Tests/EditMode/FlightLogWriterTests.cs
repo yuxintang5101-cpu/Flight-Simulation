@@ -389,7 +389,7 @@ namespace FlightSim.Platform.Unity.Tests.EditMode
                 session = recorder.SessionDirectory;
                 Assert.That(
                     Directory.GetParent(session).FullName,
-                    Is.EqualTo(Path.GetFullPath(Path.Combine(Application.persistentDataPath, "FlightLogs")))
+                    Is.EqualTo(Path.GetFullPath(FlightSimOutputPaths.FlightLogs))
                         .IgnoreCase);
                 Assert.That(
                     Path.GetFileName(session),

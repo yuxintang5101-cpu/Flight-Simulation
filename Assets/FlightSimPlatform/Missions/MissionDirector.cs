@@ -1063,9 +1063,10 @@ namespace FlightSim.Platform.Missions
 
         private static bool IsStoreSuitableForRange(string storeType, double rangeM)
         {
-            return storeType == null ||
-                   storeType.IndexOf("AIM-9", StringComparison.OrdinalIgnoreCase) < 0 ||
-                   rangeM <= 22000.0;
+            // Keep weapon selection available before a target exists; once a range is known,
+            // use the same envelope as the release resolver and HUD launch cue.
+            return rangeM <= 0.0 ||
+                   DeterministicEngagementResolver.IsWithinSupportedRange(storeType, rangeM);
         }
 
         private void RefreshCombatStates()
@@ -1119,8 +1120,13 @@ namespace FlightSim.Platform.Missions
                 combat.RadarTrackState = combat.LockQualityNormalized >= 0.5
                     ? RadarTrackState.Locked
                     : RadarTrackState.Tracked;
-                combat.InLaunchZone = rangeM >= 1000.0 && rangeM <= 50000.0;
-                combat.ShootCue = combat.InLaunchZone && combat.LockQualityNormalized >= 0.5 && combat.MasterArm != MasterArmState.Safe;
+                combat.InLaunchZone = !string.IsNullOrWhiteSpace(combat.SelectedStoreType) &&
+                                      DeterministicEngagementResolver.IsWithinSupportedRange(
+                                          combat.SelectedStoreType,
+                                          rangeM);
+                combat.ShootCue = combat.InLaunchZone &&
+                                  combat.LockQualityNormalized >= DeterministicEngagementResolver.MinimumLockQualityNormalized &&
+                                  combat.MasterArm != MasterArmState.Safe;
             }
             else
             {

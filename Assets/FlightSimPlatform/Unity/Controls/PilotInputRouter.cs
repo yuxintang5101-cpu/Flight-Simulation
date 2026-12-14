@@ -23,7 +23,8 @@ namespace FlightSim.Platform.Unity.Controls
         public bool IsCalibrating => calibrationIndex >= 0;
         public bool DisplayFocused { get; private set; }
         public bool DisplayPointerCaptured { get; set; }
-        public bool DisplayInputCaptured => DisplayFocused || DisplayPointerCaptured;
+        public bool InterfaceCursorActive { get; set; }
+        public bool DisplayInputCaptured => DisplayFocused || DisplayPointerCaptured || InterfaceCursorActive;
         private int displayReleaseFrame=-1;
         public void SetDisplayFocus(bool focused) { if(DisplayFocused&&!focused)displayReleaseFrame=Time.frameCount;DisplayFocused = focused; }
         public bool HardwareEnabled => Profile != null && Profile.Mode != PilotInputMode.KeyboardMouse;
@@ -32,11 +33,13 @@ namespace FlightSim.Platform.Unity.Controls
         public bool UseMouseFlight => Profile != null && Profile.MouseFlightControl && (!HardwareEnabled || !StickConnected);
         public string ConnectionSummary => Profile.Mode == PilotInputMode.KeyboardMouse ? "键盘控制" : $"WARTHOG  ·  摇杆 {(StickConnected ? "已连接" : "未连接")}  /  油门 {(ThrottleConnected ? "已连接" : "未连接")}";
         private readonly Dictionary<string, InputControl> cache = new Dictionary<string, InputControl>();
+        private readonly Dictionary<PilotAction, bool> toggleStates = new Dictionary<PilotAction, bool>();
         private readonly Dictionary<AxisControl, float> listenBaseline = new Dictionary<AxisControl, float>();
         private int listenIndex = -1;
         private bool listenButton;
         private bool listenDisplay;
         private float listenDeadline;
+        private int listenStartFrame;
         private int calibrationIndex = -1;
         private float calibrationMin, calibrationMax;
         private bool hadStick, hadThrottle;
@@ -48,7 +51,7 @@ namespace FlightSim.Platform.Unity.Controls
             ApplyWarthogDefaults(false);
         }
         private void OnEnable() { InputSystem.onDeviceChange += OnDeviceChange; }
-        private void OnDisable() { InputSystem.onDeviceChange -= OnDeviceChange; CancelLearning(); DisplayFocused = false; DisplayPointerCaptured = false; }
+        private void OnDisable() { InputSystem.onDeviceChange -= OnDeviceChange; CancelLearning(); DisplayFocused = false; DisplayPointerCaptured = false; InterfaceCursorActive = false; }
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)
         {
             cache.Clear();
@@ -99,11 +102,29 @@ namespace FlightSim.Platform.Unity.Controls
             value = left && right ? (l + r) * .5f : left ? l : r;
             return true;
         }
-        public bool Pressed(PilotAction action) => HardwareEnabled && !DisplayFocused && Time.frameCount>displayReleaseFrame && !IsListening && !IsCalibrating && Resolve(Profile.Buttons[(int)action]) is ButtonControl c && c.wasPressedThisFrame;
-        public bool Held(PilotAction action) => HardwareEnabled && !DisplayFocused && Time.frameCount>displayReleaseFrame && !IsListening && !IsCalibrating && Resolve(Profile.Buttons[(int)action]) is ButtonControl c && c.isPressed;
+        public bool Pressed(PilotAction action) => HardwareEnabled && !DisplayFocused && !InterfaceCursorActive && Time.frameCount>displayReleaseFrame && !IsListening && !IsCalibrating && Resolve(Profile.Buttons[(int)action]) is ButtonControl c && c.wasPressedThisFrame;
+        public bool Toggled(PilotAction action)
+        {
+            if (!HardwareEnabled || DisplayFocused || InterfaceCursorActive || Time.frameCount <= displayReleaseFrame || IsListening || IsCalibrating || !(Resolve(Profile.Buttons[(int)action]) is ButtonControl control)) return false;
+            bool current = control.isPressed;
+            if (!toggleStates.TryGetValue(action, out bool previous))
+            {
+                toggleStates[action] = current;
+                return current;
+            }
+            if (current == previous) return false;
+            toggleStates[action] = current;
+            return true;
+        }
+        public bool Held(PilotAction action) => HardwareEnabled && !DisplayFocused && !InterfaceCursorActive && Time.frameCount>displayReleaseFrame && !IsListening && !IsCalibrating && Resolve(Profile.Buttons[(int)action]) is ButtonControl c && c.isPressed;
         public bool DisplayPressed(DisplayAction action) => HardwareEnabled && !IsListening && !IsCalibrating && Resolve(Profile.DisplayButtons[(int)action]) is ButtonControl c && c.wasPressedThisFrame;
         public bool DisplayHeld(DisplayAction action) => HardwareEnabled && !IsListening && !IsCalibrating && Resolve(Profile.DisplayButtons[(int)action]) is ButtonControl c && c.isPressed;
         public bool DisplayBindingConnected(DisplayAction action) => Profile != null && Resolve(Profile.DisplayButtons[(int)action]) != null;
+        public InputControl DisplayControl(DisplayAction action) => Profile == null ? null : Resolve(Profile.DisplayButtons[(int)action]);
+        // Read both axes independently: diagonal HAT states must not lose one direction.
+        public Vector2 DisplayDirection => new Vector2(
+            (DisplayHeld(DisplayAction.Right) ? 1 : 0) - (DisplayHeld(DisplayAction.Left) ? 1 : 0),
+            (DisplayHeld(DisplayAction.Up) ? 1 : 0) - (DisplayHeld(DisplayAction.Down) ? 1 : 0));
         public void ClearDisplayBinding(int index) { Profile.DisplayButtons[index] = new HardwareBinding { ExplicitlyUnbound = true }; Save(); }
         public void BeginDisplayLearning(int index) { BeginLearning(true, index); listenDisplay = true; }
         public string BindingLabel(HardwareBinding binding)
@@ -130,6 +151,7 @@ namespace FlightSim.Platform.Unity.Controls
         {
             CancelLearning(); calibrationIndex = -1; listenIndex = index; listenButton = button;
             listenDisplay = false;
+            listenStartFrame = Time.frameCount;
             listenDeadline = Time.unscaledTime + 12;
             foreach (InputDevice device in FlightDevices())
                 foreach (var control in device.allControls)
@@ -140,6 +162,9 @@ namespace FlightSim.Platform.Unity.Controls
         public void CancelLearning() { listenIndex = -1; listenBaseline.Clear(); calibrationIndex = -1; }
         private void PollLearning()
         {
+            // A HAT cursor can press the on-screen Learn button. Ignore that opening
+            // frame so the confirmation button cannot bind itself to the new action.
+            if (Time.frameCount <= listenStartFrame) return;
             InputControl picked = null;
             foreach (InputDevice device in FlightDevices())
             {
@@ -179,30 +204,94 @@ namespace FlightSim.Platform.Unity.Controls
         {
             if (Profile == null) return;
             if (replace) { Profile = new PilotControlProfile(); cache.Clear(); }
+            bool migrated = MigrateLegacyWarthogWeaponBindings(Profile);
+            migrated |= MigrateLegacyHatYawBindings(Profile);
             InputDevice stick = FindWarthog(WarthogStick), throttle = FindWarthog(WarthogThrottle);
             BindAxisDefault(stick, FlightAxis.Roll, false, "stick/x", "x");
             BindAxisDefault(stick, FlightAxis.Pitch, true, "stick/y", "y");
             BindAxisDefault(throttle, FlightAxis.LeftThrottle, true, "z");
             BindAxisDefault(throttle, FlightAxis.RightThrottle, true, "rz");
-            BindButtonDefault(stick, PilotAction.WeaponRelease, "trigger", "button1");
+            bool upgradePreset = stick != null && throttle != null && Profile.WarthogPresetVersion < 2;
+            if (upgradePreset)
+            {
+                BindButtonPreset(stick, PilotAction.WeaponRelease, "button2");
+                BindButtonPreset(stick, PilotAction.Camera, "button3");
+                BindButtonPreset(stick, PilotAction.WheelBrake, "button4");
+                BindButtonPreset(stick, PilotAction.Weapon, "button5");
+                BindButtonPreset(stick, PilotAction.Target, "button7");
+                BindButtonPreset(throttle, PilotAction.SpeedBrake, "button8");
+                BindButtonPreset(throttle, PilotAction.EngineStart, "button20");
+                BindButtonPreset(throttle, PilotAction.LandingGear, "button21");
+                BindButtonPreset(throttle, PilotAction.MasterArm, "button24");
+                BindButtonPreset(throttle, PilotAction.PrimarySystems, "button25");
+                BindButtonPreset(throttle, PilotAction.Automation, "button26");
+                BindDisplayPreset(stick, DisplayAction.ToggleFocus, "button19");
+                BindDisplayPreset(stick, DisplayAction.Confirm, "button2");
+                BindDisplayPreset(stick, DisplayAction.Back, "button3");
+                BindDisplayPreset(stick, DisplayAction.NextPage, "button12");
+                BindDisplayPreset(stick, DisplayAction.PreviousPage, "button14");
+                BindDisplayPreset(stick, DisplayAction.ZoomIn, "button7");
+                BindDisplayPreset(stick, DisplayAction.ZoomOut, "button9");
+                Profile.WarthogPresetVersion = 2;
+            }
+            // HOTAS Warthog S2 (red thumb button / Windows button 2) is Weapon Release.
+            // The two-stage trigger is reserved for a future gun implementation.
+            BindButtonDefault(stick, PilotAction.WeaponRelease, "button2");
             BindButtonDefault(stick, PilotAction.Camera, "button3");
-            BindButtonDefault(stick, PilotAction.Target, "button4");
-            BindButtonDefault(stick, PilotAction.Weapon, "button2");
-            BindButtonDefault(stick, PilotAction.YawLeft, "hat/left");
-            BindButtonDefault(stick, PilotAction.YawRight, "hat/right");
-            BindDisplayDefault(stick, DisplayAction.ToggleFocus, "button5");
+            BindButtonDefault(stick, PilotAction.WheelBrake, "button4");
+            BindButtonDefault(stick, PilotAction.Weapon, "button5");
+            BindButtonDefault(stick, PilotAction.Target, "button7");
+            BindButtonDefault(throttle, PilotAction.SpeedBrake, "button8");
+            BindButtonDefault(throttle, PilotAction.EngineStart, "button20");
+            BindButtonDefault(throttle, PilotAction.LandingGear, "button21");
+            BindButtonDefault(throttle, PilotAction.MasterArm, "button24");
+            BindButtonDefault(throttle, PilotAction.PrimarySystems, "button25");
+            BindButtonDefault(throttle, PilotAction.Automation, "button26");
+            BindDisplayDefault(stick, DisplayAction.ToggleFocus, "button19");
             BindDisplayDefault(stick, DisplayAction.Up, "hat/up");
             BindDisplayDefault(stick, DisplayAction.Down, "hat/down");
             BindDisplayDefault(stick, DisplayAction.Left, "hat/left");
             BindDisplayDefault(stick, DisplayAction.Right, "hat/right");
             BindDisplayDefault(stick, DisplayAction.Confirm, "button2");
             BindDisplayDefault(stick, DisplayAction.Back, "button3");
-            BindDisplayDefault(stick, DisplayAction.NextPage, "button4");
-            BindDisplayDefault(stick, DisplayAction.PreviousPage, "button19");
+            BindDisplayDefault(stick, DisplayAction.NextPage, "button12");
+            BindDisplayDefault(stick, DisplayAction.PreviousPage, "button14");
             BindDisplayDefault(stick, DisplayAction.ZoomIn, "button7");
             BindDisplayDefault(stick, DisplayAction.ZoomOut, "button9");
-            // No twist axis or rudder pedals. The POV hat and Q/E provide button-based yaw.
-            if (replace) Save();
+            // The HAT is dedicated to pointing. Q/E or explicitly learned controls provide yaw.
+            if (replace || migrated || upgradePreset) Save();
+        }
+        public static bool MigrateLegacyWarthogWeaponBindings(PilotControlProfile profile)
+        {
+            if (profile?.Buttons == null) return false;
+            int releaseIndex = (int)PilotAction.WeaponRelease;
+            int weaponIndex = (int)PilotAction.Weapon;
+            if (profile.Buttons.Length <= Mathf.Max(releaseIndex, weaponIndex)) return false;
+            HardwareBinding release = profile.Buttons[releaseIndex];
+            HardwareBinding weapon = profile.Buttons[weaponIndex];
+            bool oldTrigger = IsWarthogStickButton(release, "trigger", "button1");
+            bool oldS2 = IsWarthogStickButton(weapon, "button2");
+            if (!oldTrigger || !oldS2) return false;
+            profile.Buttons[releaseIndex] = weapon;
+            profile.Buttons[weaponIndex] = new HardwareBinding { ExplicitlyUnbound = true };
+            return true;
+        }
+        public static bool MigrateLegacyHatYawBindings(PilotControlProfile profile)
+        {
+            if (profile == null || profile.HatCursorMappingVersion >= 1) return false;
+            profile.EnsureShape();
+            foreach (var action in new[] { PilotAction.YawLeft, PilotAction.YawRight })
+                if (IsWarthogStickButton(profile.Buttons[(int)action], "hat/left", "hat/right"))
+                    profile.Buttons[(int)action] = new HardwareBinding { ExplicitlyUnbound = true };
+            profile.HatCursorMappingVersion = 1;
+            return true;
+        }
+        private static bool IsWarthogStickButton(HardwareBinding binding, params string[] paths)
+        {
+            return binding != null
+                && binding.VendorId == ThrustmasterVendor
+                && binding.ProductId == WarthogStick
+                && paths.Any(path => string.Equals(binding.ControlPath, path, StringComparison.OrdinalIgnoreCase));
         }
         private void BindAxisDefault(InputDevice device, FlightAxis axis, bool invert, params string[] paths)
         {
@@ -219,12 +308,24 @@ namespace FlightSim.Platform.Unity.Controls
             if (c == null) return;
             var binding = new HardwareBinding(); CopyIdentity(binding, c); Profile.Buttons[(int)action] = binding;
         }
+        private void BindButtonPreset(InputDevice device, PilotAction action, string path)
+        {
+            InputControl control = device?.TryGetChildControl<ButtonControl>(path);
+            if (control == null) return;
+            var binding = new HardwareBinding(); CopyIdentity(binding, control); Profile.Buttons[(int)action] = binding;
+        }
         private void BindDisplayDefault(InputDevice device, DisplayAction action, string path)
         {
             var binding = Profile.DisplayButtons[(int)action];
             if(device == null || binding.IsBound || binding.ExplicitlyUnbound) return;
             var control = device.TryGetChildControl<ButtonControl>(path); if(control == null) return;
             binding = new HardwareBinding(); CopyIdentity(binding, control); Profile.DisplayButtons[(int)action] = binding;
+        }
+        private void BindDisplayPreset(InputDevice device, DisplayAction action, string path)
+        {
+            InputControl control = device?.TryGetChildControl<ButtonControl>(path);
+            if (control == null) return;
+            var binding = new HardwareBinding(); CopyIdentity(binding, control); Profile.DisplayButtons[(int)action] = binding;
         }
         private InputControl Resolve(HardwareBinding binding)
         {

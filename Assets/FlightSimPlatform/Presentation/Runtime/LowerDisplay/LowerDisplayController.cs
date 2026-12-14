@@ -10,25 +10,68 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
     [DisallowMultipleComponent,DefaultExecutionOrder(-450)]
     public sealed class LowerDisplayController : MonoBehaviour
     {
+        [SerializeField] private bool externalDisplayEnabled = true;
+        [SerializeField, Min(1)] private int externalDisplayIndex = 1;
+        private LowerDisplayExternalOutput externalOutput;
+        private bool ExternalOnly => externalOutput != null && externalOutput.IsReady;
         public LowerDisplayState State {get;private set;}=new LowerDisplayState();
         public LowerDisplayData Data {get;private set;}
         public RenderTexture DisplayTexture {get;private set;}
         public RenderTexture VisionTexture {get;private set;}
         public bool SurfaceBound {get;private set;}
         public bool Focused=>session!=null&&session.Input.DisplayFocused;
+        public RectTransform ExternalCursorRoot => ExternalOnly ? externalOutput.CursorRoot : null;
+        public int ExternalDisplayIndex => externalOutput != null ? externalOutput.DisplayIndex : 0;
+        public bool IsExternalPointerContext => externalOutput != null && externalOutput.PointerContext;
+        public bool TryCursorPoint(Vector2 screen, out Vector2 pixel) => TryPointer(screen, out pixel);
+        public bool TryCursorScreenBounds(Rect pixelBounds, out Rect bounds)
+        {
+            bounds = default;
+            if (!Focused || ExternalOnly || popupDisplay == null) return false;
+            Vector2 min = RectTransformUtility.WorldToScreenPoint(null, popupDisplay.TransformPoint(
+                new Vector3(pixelBounds.xMin-1024,512-pixelBounds.yMax,0)));
+            Vector2 max = RectTransformUtility.WorldToScreenPoint(null, popupDisplay.TransformPoint(
+                new Vector3(pixelBounds.xMax-1024,512-pixelBounds.yMin,0)));
+            bounds = Rect.MinMaxRect(min.x,min.y,max.x,max.y); return true;
+        }
+        public bool BackFromCursor() => Escape();
+        public bool TryGetFocusedTarget(out MfdHit target)
+        {
+            target=default;if(composer==null)return false;
+            int index=LowerDisplayState.Navigate(composer.Hits,State.FocusId,Vector2.zero);
+            if(index<0)return false;
+            target=composer.Hits[index];
+            if(State.FocusId!=target.Id){State.FocusId=target.Id;dirty=true;}
+            return true;
+        }
+        public bool TryCursorTarget(Vector2 pixel, out string id, out Rect bounds)
+        {
+            for (int i = composer.Hits.Count - 1; i >= 0; i--)
+                if (composer.Hits[i].Enabled && composer.Hits[i].Bounds.Contains(pixel))
+                { id = composer.Hits[i].Id; bounds = composer.Hits[i].Bounds; return true; }
+            id = ""; bounds = default; return false;
+        }
+        public void RecordDirectInteraction(Vector2 pixel, string mode, string kind = "confirm")
+        {
+            var cursor = FindObjectOfType<HatInterfaceCursor>();
+            if (cursor == null) return;
+            bool handled = TryCursorTarget(pixel, out string id, out Rect bounds);
+            cursor.RecordExternalDirect(pixel, mode, id, bounds, handled, kind);
+        }
         public string LastCommandMessage {get;private set;}="";
         public bool LastCommandAccepted {get;private set;}
         public int HitCount=>composer?.Hits.Count??0;
         public int ActiveLabels=>painter?.ActiveLabels??0;
         public bool VectorOverflow=>painter!=null&&painter.Overflowed;
-        private FlightSessionController session;private ILowerDisplayDataSource source;private FlightCameraRig rig;private Camera mainCamera,displayCamera,visionCamera;
+        private FlightSessionController session;private ILowerDisplayDataSource source;private FlightCameraRig rig;private FlightSimulationHost assessmentHost;private Camera mainCamera,displayCamera,visionCamera;
         private LowerDisplayPainter painter;private LowerDisplayComposer composer;private LowerDisplayMapRenderer map;private LowerDisplaySurface surface;
         private GameObject runtimeRoot,popupRoot;private RectTransform popupDisplay;private Text popupTitle;
         private readonly Dictionary<GameObject,int> previousLayers=new Dictionary<GameObject,int>();private int previousCameraMask;private float nextDraw,noticeUntil,lastClick=-1,nextRepeat;private string sessionKey;
         private Vector2 repeatDirection;private bool dirty=true,initialized;private int displayLayer=31,ownLayer=30;private float lastWidth,lastHeight;
+        private HatInterfaceCursor interfaceCursor;
         public void Initialize(FlightSessionController controller)
         {
-            if(initialized)return;session=controller;source=new UnityLowerDisplayDataSource(session);rig=FindObjectOfType<FlightCameraRig>();mainCamera=rig!=null?rig.GetComponent<Camera>():Camera.main;
+            if(initialized)return;session=controller;source=new UnityLowerDisplayDataSource(session);rig=FindObjectOfType<FlightCameraRig>();assessmentHost=FindObjectOfType<FlightSimulationHost>();mainCamera=rig!=null?rig.GetComponent<Camera>():Camera.main;
             displayLayer=LayerMask.NameToLayer("FlightMfd")>=0?LayerMask.NameToLayer("FlightMfd"):31;ownLayer=LayerMask.NameToLayer("FlightMfdOwnAircraft")>=0?LayerMask.NameToLayer("FlightMfdOwnAircraft"):30;
             var font=Resources.Load<Font>("Fonts/NotoSansSC-Regular")??Resources.Load<Font>("Fonts/NotoSansSC")??Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             runtimeRoot=new GameObject("Lower Display Runtime");runtimeRoot.hideFlags=HideFlags.DontSave;
@@ -44,6 +87,16 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
             var vision=new GameObject("Lower Display External Camera",typeof(Camera));vision.transform.SetParent(runtimeRoot.transform,false);visionCamera=vision.GetComponent<Camera>();if(mainCamera!=null)visionCamera.CopyFrom(mainCamera);visionCamera.enabled=false;visionCamera.targetTexture=VisionTexture;visionCamera.cullingMask&=~((1<<displayLayer)|(1<<ownLayer));visionCamera.fieldOfView=55;visionCamera.aspect=2048f/776;visionCamera.nearClipPlane=.15f;visionCamera.farClipPlane=Mathf.Max(100000,visionCamera.farClipPlane);visionCamera.allowHDR=false;
             CreatePopup(font);session.ScreenChanged+=OnScreenChanged;session.DisplayRequested+=ToggleFocus;session.DisplayEscapeHandler=Escape;
             var driver=runtimeRoot.AddComponent<LowerDisplayRenderDriver>();driver.Owner=this;initialized=true;RenderNow();
+            if(externalDisplayEnabled)
+            {
+                externalOutput=runtimeRoot.AddComponent<LowerDisplayExternalOutput>();
+                externalOutput.Initialize(this,externalDisplayIndex);
+                if (ExternalOnly)
+                {
+                    surface.SetContentVisible(false);
+                    SetFocused(false);
+                }
+            }
         }
         private void CreatePopup(Font font)
         {
@@ -59,11 +112,13 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
         private void Update()
         {
             if(!initialized||session==null)return;bool flying=session.Screen==FlightScreen.Flying;
+            bool externalCaptured=externalOutput!=null&&externalOutput.ProcessInput(flying);
             if(!flying){SetFocused(false);session.Input.DisplayPointerCaptured=false;return;}
-            if(Input.GetKeyDown(KeyCode.F6)||session.Input.DisplayPressed(DisplayAction.ToggleFocus))ToggleFocus();
-            if(popupRoot.activeSelf!=Focused)popupRoot.SetActive(Focused);
+            if(interfaceCursor==null)interfaceCursor=FindObjectOfType<HatInterfaceCursor>();
+            if(interfaceCursor==null&&(Input.GetKeyDown(KeyCode.F6)||session.Input.DisplayPressed(DisplayAction.ToggleFocus))){ToggleFocus();ReportAssessment("display.focus","进入/退出下显示器");}
+            if(popupRoot.activeSelf!=(Focused&&!ExternalOnly))popupRoot.SetActive(Focused&&!ExternalOnly);
             if(lastWidth!=Screen.width||lastHeight!=Screen.height)ResizePopup();
-            bool hit=TryPointer(Input.mousePosition,out Vector2 pixel);session.Input.DisplayPointerCaptured=hit;
+            Vector2 pixel=default;bool hit=!externalCaptured&&TryPointer(Input.mousePosition,out pixel);session.Input.DisplayPointerCaptured=externalCaptured||hit;
             composer.HoverHelp="";
             if(hit)
             {
@@ -76,32 +131,33 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
                 if(Mathf.Abs(Input.mouseScrollDelta.y)>.01f)Apply(Input.mouseScrollDelta.y>0?MfdOperation.ZoomIn:MfdOperation.ZoomOut,0);
             }
             if(!Focused)return;
-            if(Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.KeypadEnter)||session.Input.DisplayPressed(DisplayAction.Confirm))ActivateFocus();
-            if(Input.GetKeyDown(KeyCode.Backspace)||session.Input.DisplayPressed(DisplayAction.Back))Escape();
+            bool cursorActive=session.Input.InterfaceCursorActive;
+            if(Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.KeypadEnter)||(!cursorActive&&session.Input.DisplayPressed(DisplayAction.Confirm)))ActivateFocus();
+            if(Input.GetKeyDown(KeyCode.Backspace)||(!cursorActive&&session.Input.DisplayPressed(DisplayAction.Back)))Escape();
             if(Input.GetKeyDown(KeyCode.PageDown)||session.Input.DisplayPressed(DisplayAction.NextPage))Apply(MfdOperation.Page,(int)State.Page+1);
             if(Input.GetKeyDown(KeyCode.PageUp)||session.Input.DisplayPressed(DisplayAction.PreviousPage))Apply(MfdOperation.Page,(int)State.Page-1);
             if(Input.GetKeyDown(KeyCode.Equals)||Input.GetKeyDown(KeyCode.KeypadPlus)||session.Input.DisplayPressed(DisplayAction.ZoomIn))Apply(MfdOperation.ZoomIn,0);
             if(Input.GetKeyDown(KeyCode.Minus)||Input.GetKeyDown(KeyCode.KeypadMinus)||session.Input.DisplayPressed(DisplayAction.ZoomOut))Apply(MfdOperation.ZoomOut,0);
             Vector2 direction=Vector2.zero;
-            if(Input.GetKey(KeyCode.UpArrow)||session.Input.DisplayHeld(DisplayAction.Up))direction=Vector2.down;
-            else if(Input.GetKey(KeyCode.DownArrow)||session.Input.DisplayHeld(DisplayAction.Down))direction=Vector2.up;
-            else if(Input.GetKey(KeyCode.LeftArrow)||session.Input.DisplayHeld(DisplayAction.Left))direction=Vector2.left;
-            else if(Input.GetKey(KeyCode.RightArrow)||session.Input.DisplayHeld(DisplayAction.Right))direction=Vector2.right;
+            if(Input.GetKey(KeyCode.UpArrow)||(!cursorActive&&session.Input.DisplayHeld(DisplayAction.Up)))direction=Vector2.down;
+            else if(Input.GetKey(KeyCode.DownArrow)||(!cursorActive&&session.Input.DisplayHeld(DisplayAction.Down)))direction=Vector2.up;
+            else if(Input.GetKey(KeyCode.LeftArrow)||(!cursorActive&&session.Input.DisplayHeld(DisplayAction.Left)))direction=Vector2.left;
+            else if(Input.GetKey(KeyCode.RightArrow)||(!cursorActive&&session.Input.DisplayHeld(DisplayAction.Right)))direction=Vector2.right;
             if(direction==Vector2.zero){repeatDirection=Vector2.zero;return;}
             if(direction!=repeatDirection||Time.unscaledTime>=nextRepeat){MoveFocus(direction);nextRepeat=Time.unscaledTime+(direction!=repeatDirection?.4f:.16f);repeatDirection=direction;}
         }
-        public void MoveFocus(Vector2 direction){int next=LowerDisplayState.Navigate(composer.Hits,State.FocusId,direction);if(next>=0){State.FocusId=composer.Hits[next].Id;dirty=true;}}
+        public void MoveFocus(Vector2 direction){int next=LowerDisplayState.Navigate(composer.Hits,State.FocusId,direction);if(next>=0){State.FocusId=composer.Hits[next].Id;dirty=true;ReportAssessment("display.navigate","下显示器焦点移动");}}
         public void ActivateFocus(){foreach(var hit in composer.Hits)if(hit.Id==State.FocusId&&hit.Enabled){Apply(hit.Operation,hit.Argument);return;}}
         public bool Click(Vector2 pixel)
         {for(int i=composer.Hits.Count-1;i>=0;i--){var hit=composer.Hits[i];if(hit.Enabled&&hit.Bounds.Contains(pixel)){State.FocusId=hit.Id;Apply(hit.Operation,hit.Argument);return true;}}if(State.MenuSlot>=0){State.Back();dirty=true;}return false;}
         private bool TryPointer(Vector2 screen,out Vector2 pixel)
         {
-            pixel=default;if(Focused){if(!RectTransformUtility.ScreenPointToLocalPointInRectangle(popupDisplay,screen,null,out var local))return false;pixel=new Vector2(local.x+1024,512-local.y);return pixel.x>=0&&pixel.x<=2048&&pixel.y>=0&&pixel.y<=1024;}
+            pixel=default;if(ExternalOnly)return false;if(Focused){if(!RectTransformUtility.ScreenPointToLocalPointInRectangle(popupDisplay,screen,null,out var local))return false;pixel=new Vector2(local.x+1024,512-local.y);return pixel.x>=0&&pixel.x<=2048&&pixel.y>=0&&pixel.y<=1024;}
             return rig!=null&&rig.IsCockpitActive&&mainCamera!=null&&surface.TryHit(mainCamera.ScreenPointToRay(screen),out pixel);
         }
-        public void ToggleFocus()=>SetFocused(!Focused);
+        public void ToggleFocus(){SetFocused(!Focused);}
         public void SetFocused(bool focused)
-        {if(session==null)return;focused&=session.Screen==FlightScreen.Flying;session.Input.SetDisplayFocus(focused);if(popupRoot!=null)popupRoot.SetActive(focused);if(!focused){session.Input.DisplayPointerCaptured=false;repeatDirection=Vector2.zero;}dirty=true;}
+        {if(session==null)return;focused&=session.Screen==FlightScreen.Flying;session.Input.SetDisplayFocus(focused);if(popupRoot!=null)popupRoot.SetActive(focused&&!ExternalOnly);if(!focused){session.Input.DisplayPointerCaptured=false;repeatDirection=Vector2.zero;}dirty=true;}
         private bool Escape(){if(!Focused&&State.Expanded==MfdModule.None&&State.MenuSlot<0&&string.IsNullOrEmpty(State.Dialog))return false;if(!State.Back())SetFocused(false);dirty=true;return true;}
         private void OnScreenChanged(){if(session.Screen!=FlightScreen.Flying)SetFocused(false);dirty=true;}
         public void Apply(MfdOperation operation,int argument)
@@ -138,6 +194,12 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
                     composer.Notice=(result.Accepted?"✓ ":"△ ")+result.Message;noticeUntil=Time.unscaledTime+4;break;
             }
             dirty=true;
+            ReportAssessment("display."+operation.ToString().ToLowerInvariant(),"下显示器 "+operation);
+        }
+        private void ReportAssessment(string action,string message)
+        {
+            if(assessmentHost==null)assessmentHost=FindObjectOfType<FlightSimulationHost>();
+            if(assessmentHost!=null)assessmentHost.ReportPilotAction(action,"mfd",true,message);
         }
         public void RenderNow()
         {
@@ -159,7 +221,7 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
             dirty=false;nextDraw=Time.unscaledTime+.05f;
         }
         public void RenderLate(){if(isActiveAndEnabled&&initialized&&(dirty||Time.unscaledTime>=nextDraw))RenderNow();}
-        private void OnDisable(){SetFocused(false);}
+        private void OnDisable(){SetFocused(false);if(externalOutput!=null)externalOutput.ProcessInput(false);}
         public void SetDataSource(ILowerDisplayDataSource provider){source=provider??throw new ArgumentNullException(nameof(provider));dirty=true;}
         private void OnDestroy()
         {

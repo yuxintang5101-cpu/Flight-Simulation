@@ -8,7 +8,8 @@
     "FlightSim.Unity",
     "FlightSim.Presentation",
     "CesiumForUnity",
-    "Unity.Mathematics"
+    "Unity.Mathematics",
+    "Unity.InputSystem"
   ],
   "includePlatforms": [
     "Editor"

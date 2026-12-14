@@ -135,6 +135,22 @@ namespace FlightSim.Platform.Tests.EditMode
             Assert.That(second.DeterministicScoreNormalized, Is.EqualTo(first.DeterministicScoreNormalized));
         }
 
+        [TestCase("AIM-9X", 999.0, false)]
+        [TestCase("AIM-9X", 1000.0, true)]
+        [TestCase("AIM-9X", 22000.0, true)]
+        [TestCase("AIM-9X", 22000.1, false)]
+        [TestCase("AIM-120C", 80000.0, true)]
+        [TestCase("AIM-120C", 80000.1, false)]
+        public void WeaponEnvelopeUsesWeaponSpecificMinimumAndMaximumRanges(
+            string weaponType,
+            double rangeM,
+            bool expected)
+        {
+            Assert.That(
+                DeterministicEngagementResolver.IsWithinSupportedRange(weaponType, rangeM),
+                Is.EqualTo(expected));
+        }
+
         [Test]
         public void SkilledDefenderCanDefeatKnownCloseRangeEngagementSample()
         {

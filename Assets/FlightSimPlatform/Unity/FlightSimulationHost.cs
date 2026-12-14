@@ -11,7 +11,7 @@ namespace FlightSim.Platform.Unity
 {
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(FlightSimExecutionOrder.Simulation)]
-    public sealed class FlightSimulationHost : MonoBehaviour
+    public sealed partial class FlightSimulationHost : MonoBehaviour
     {
         [Header("Simulation")]
         [SerializeField] private string localAircraftId = "VIPER-01";
@@ -70,6 +70,7 @@ namespace FlightSim.Platform.Unity
         private bool hasLatestSnapshot;
         private bool requestedLandingGearDown = true;
         private bool primarySystemsRequested = true;
+        private bool operationalAvionicsRequested = true;
         private double accumulatorS;
         private double droppedSimulationTimeS;
         private float throttleNormalized;
@@ -83,6 +84,7 @@ namespace FlightSim.Platform.Unity
         private bool sessionPaused;
         private PilotInputRouter inputRouter;
         public bool IsSessionPaused => sessionPaused;
+        public bool IsLocalPilotInputEnabled => readLocalPilotInput;
         public bool IsDisplayInputCaptured => inputRouter != null && inputRouter.DisplayInputCaptured;
         public CommandResult SelectDisplayStation(int index)
         {
@@ -104,6 +106,7 @@ namespace FlightSim.Platform.Unity
         }
         public CommandResult StartFreeFlight(StartupPreset preset)
         {
+            ExitExperiment();
             enableMissionRuntime = false;
             loadedMission = null;
             playerAutomationEnabled = false;
@@ -119,6 +122,7 @@ namespace FlightSim.Platform.Unity
             RefreshLatestSnapshot(true);
             requestedLandingGearDown = IsLandingGearDown(in latestSnapshot.Systems.LandingGear);
             primarySystemsRequested = IsPrimarySystemPowerOn(in latestSnapshot.Systems);
+            operationalAvionicsRequested = IsOperationalAvionicsOn(in latestSnapshot.Systems);
             MissionLoaded?.Invoke(null);
             return CommandResult.Success("Free flight ready.");
         }
@@ -126,6 +130,7 @@ namespace FlightSim.Platform.Unity
         public event Action ResetRequested;
         public event Action<AircraftSnapshot> SnapshotUpdated;
         public event Action<CommandResult> CommandSubmitted;
+        public event Action<string, string, CommandResult> PilotActionSubmitted;
         public event Action<FlightSimulationService> SimulationServiceChanged;
         public event Action<MissionDefinition> MissionLoaded;
         public event Action<MissionState> MissionStateUpdated;
@@ -182,6 +187,7 @@ namespace FlightSim.Platform.Unity
             RefreshLatestSnapshot(false);
             requestedLandingGearDown = IsLandingGearDown(in latestSnapshot.Systems.LandingGear);
             primarySystemsRequested = IsPrimarySystemPowerOn(in latestSnapshot.Systems);
+            operationalAvionicsRequested = IsOperationalAvionicsOn(in latestSnapshot.Systems);
         }
 
         private void OnValidate()
@@ -196,12 +202,14 @@ namespace FlightSim.Platform.Unity
 
         private void Update()
         {
-            if (simulationService == null || sessionPaused)
+            if (simulationService == null || sessionPaused || IsExperimentFrozen ||
+                (IsExperimentActive && Time.frameCount <= experimentReleaseFrame))
             {
                 return;
             }
 
             ReadHighLevelCommands();
+            if (IsExperimentFrozen) return;
             if (readLocalPilotInput && IsPlayerUnderManualControl())
             {
                 PilotControlInput input = ReadPilotInput();
@@ -282,6 +290,7 @@ namespace FlightSim.Platform.Unity
             var validation = MissionDefinitionValidator.Validate(source);
             if (!validation.IsValid) return CommandResult.Rejected(3002, validation.FirstError);
             MissionDefinition definition = MissionJsonCodec.FromJson(MissionJsonCodec.ToJson(source));
+            ExitExperiment();
             enableMissionRuntime = true;
             CreateSimulationService();
             MissionDirector director = new MissionDirector(simulationService);
@@ -311,6 +320,7 @@ namespace FlightSim.Platform.Unity
             RefreshLatestSnapshot(false);
             requestedLandingGearDown = IsLandingGearDown(in latestSnapshot.Systems.LandingGear);
             primarySystemsRequested = IsPrimarySystemPowerOn(in latestSnapshot.Systems);
+            operationalAvionicsRequested = IsOperationalAvionicsOn(in latestSnapshot.Systems);
             MissionLoaded?.Invoke(definition);
             MissionStateUpdated?.Invoke(director.LatestState);
             return result;
@@ -358,10 +368,13 @@ namespace FlightSim.Platform.Unity
 
         public bool SubmitPilotInput(in PilotControlInput input)
         {
+            if (IsExperimentFrozen) return false;
+            PilotControlInput appliedInput = input;
+            if (IsExperimentActive) appliedInput.ThrottleNormalized = experimentBaseline.throttleNormalized;
             bool accepted = simulationService != null &&
-                            simulationService.SetLocalPilotInput(aircraftId, in input);
+                            simulationService.SetLocalPilotInput(aircraftId, in appliedInput);
             if (accepted)
-                latestPilotControlInput = input;
+                latestPilotControlInput = appliedInput;
             return accepted;
         }
 
@@ -396,6 +409,18 @@ namespace FlightSim.Platform.Unity
             allAccepted &= SetSystemSwitch(AircraftSystemSwitch.Generator, isEnabled).Accepted;
             allAccepted &= SetSystemSwitch(AircraftSystemSwitch.FuelPump, isEnabled).Accepted;
             allAccepted &= SetSystemSwitch(AircraftSystemSwitch.FlightControlComputer, isEnabled).Accepted;
+            allAccepted &= SetSystemSwitch(AircraftSystemSwitch.Radar, isEnabled).Accepted;
+            allAccepted &= SetSystemSwitch(AircraftSystemSwitch.DataLink, isEnabled).Accepted;
+            return allAccepted;
+        }
+
+        // Pilot-facing avionics power is intentionally separate from the maintenance-level
+        // primary power command. Cutting the fuel pump or flight-control computer in flight
+        // makes the aircraft immediately uncontrollable, so P/HOTAS only controls sensors.
+        public bool SetOperationalAvionicsEnabled(bool isEnabled)
+        {
+            operationalAvionicsRequested = isEnabled;
+            bool allAccepted = true;
             allAccepted &= SetSystemSwitch(AircraftSystemSwitch.Radar, isEnabled).Accepted;
             allAccepted &= SetSystemSwitch(AircraftSystemSwitch.DataLink, isEnabled).Accepted;
             return allAccepted;
@@ -466,7 +491,9 @@ namespace FlightSim.Platform.Unity
 
         private CommandResult Submit<T>(in T command) where T : struct, ISimulationCommand
         {
-            CommandResult result = simulationService != null
+            CommandResult result = IsInExperiment
+                ? CommandResult.Rejected(3074, "标定实验期间系统和起落架保持固定，请通过“复位并准备”重置实验。")
+                : simulationService != null
                 ? simulationService.Submit(in command)
                 : CommandResult.Rejected(100, "Simulation service is unavailable.");
             CommandSubmitted?.Invoke(result);
@@ -486,36 +513,89 @@ namespace FlightSim.Platform.Unity
         {
             if (Input.GetKeyDown(resetScenarioKey))
             {
-                if (ResetRequested != null) ResetRequested.Invoke(); else ResetScenario();
+                CommandResult result;
+                if (ResetRequested != null)
+                {
+                    ResetRequested.Invoke();
+                    result = CommandResult.Success("Reset request dispatched.");
+                }
+                else
+                {
+                    result = ResetScenario();
+                }
+                NotifyPilotAction("scenario.reset", "keyboard", result);
             }
 
-            if (Input.GetKeyDown(togglePrimarySystemsKey))
+            bool avionicsKeyboard = Input.GetKeyDown(togglePrimarySystemsKey);
+            bool avionicsHardware = inputRouter != null && inputRouter.Toggled(PilotAction.PrimarySystems);
+            if (avionicsKeyboard || avionicsHardware)
             {
-                SetPrimarySystemsEnabled(!primarySystemsRequested);
+                bool accepted = SetOperationalAvionicsEnabled(!operationalAvionicsRequested);
+                NotifyPilotAction(
+                    "avionics.toggle",
+                    avionicsKeyboard ? "keyboard" : "hotas",
+                    accepted ? CommandResult.Success("Operational avionics toggled.") : CommandResult.Rejected(3062, "Unable to toggle operational avionics."));
             }
 
-            if ((Input.GetKeyDown(toggleLandingGearKey) || (inputRouter != null && inputRouter.Pressed(PilotAction.LandingGear))))
+            bool gearKeyboard = Input.GetKeyDown(toggleLandingGearKey);
+            bool gearHardware = inputRouter != null && inputRouter.Pressed(PilotAction.LandingGear);
+            if (gearKeyboard || gearHardware)
             {
-                RequestLandingGear(!requestedLandingGearDown);
+                bool requestDown = !requestedLandingGearDown;
+                CommandResult result = RequestLandingGear(requestDown);
+                NotifyPilotAction(requestDown ? "gear.down" : "gear.up", gearKeyboard ? "keyboard" : "hotas", result);
             }
 
-            if ((Input.GetKeyDown(cycleCameraKey) || (inputRouter != null && inputRouter.Pressed(PilotAction.Camera))))
+            bool cameraKeyboard = Input.GetKeyDown(cycleCameraKey);
+            bool cameraHardware = inputRouter != null && inputRouter.Pressed(PilotAction.Camera);
+            if (cameraKeyboard || cameraHardware)
             {
                 CycleCameraMode();
+                NotifyPilotAction("camera.cycle", cameraKeyboard ? "keyboard" : "hotas", CommandResult.Success("Camera mode cycled."));
             }
 
             if (missionDirector == null || !IsMissionRunning)
                 return;
-            if ((Input.GetKeyDown(toggleAutomationKey) || (inputRouter != null && inputRouter.Pressed(PilotAction.Automation))))
-                SubmitResult(SetPlayerAutomation(!playerAutomationEnabled));
-            if ((Input.GetKeyDown(cycleTargetKey) || (inputRouter != null && inputRouter.Pressed(PilotAction.Target))))
-                SubmitResult(missionDirector.CyclePlayerTarget());
-            if ((Input.GetKeyDown(cycleWeaponKey) || (inputRouter != null && inputRouter.Pressed(PilotAction.Weapon))))
-                SubmitResult(missionDirector.CyclePlayerWeapon());
-            if ((Input.GetKeyDown(cycleMasterArmKey) || (inputRouter != null && inputRouter.Pressed(PilotAction.MasterArm))))
-                SubmitResult(missionDirector.CyclePlayerMasterArm());
-            if ((Input.GetKeyDown(weaponReleaseKey) || (inputRouter != null && inputRouter.Pressed(PilotAction.WeaponRelease))))
-                SubmitResult(missionDirector.ReleasePlayerWeapon());
+            bool automationKeyboard = Input.GetKeyDown(toggleAutomationKey);
+            bool automationHardware = inputRouter != null && inputRouter.Pressed(PilotAction.Automation);
+            if (automationKeyboard || automationHardware)
+            {
+                CommandResult result = SetPlayerAutomation(!playerAutomationEnabled);
+                SubmitResult(result);
+                NotifyPilotAction("automation.toggle", automationKeyboard ? "keyboard" : "hotas", result);
+            }
+            bool targetKeyboard = Input.GetKeyDown(cycleTargetKey);
+            bool targetHardware = inputRouter != null && inputRouter.Pressed(PilotAction.Target);
+            if (targetKeyboard || targetHardware)
+            {
+                CommandResult result = missionDirector.CyclePlayerTarget();
+                SubmitResult(result);
+                NotifyPilotAction("target.select", targetKeyboard ? "keyboard" : "hotas", result);
+            }
+            bool weaponKeyboard = Input.GetKeyDown(cycleWeaponKey);
+            bool weaponHardware = inputRouter != null && inputRouter.Pressed(PilotAction.Weapon);
+            if (weaponKeyboard || weaponHardware)
+            {
+                CommandResult result = missionDirector.CyclePlayerWeapon();
+                SubmitResult(result);
+                NotifyPilotAction("weapon.select", weaponKeyboard ? "keyboard" : "hotas", result);
+            }
+            bool armKeyboard = Input.GetKeyDown(cycleMasterArmKey);
+            bool armHardware = inputRouter != null && inputRouter.Toggled(PilotAction.MasterArm);
+            if (armKeyboard || armHardware)
+            {
+                CommandResult result = missionDirector.CyclePlayerMasterArm();
+                SubmitResult(result);
+                NotifyPilotAction("weapon.master_arm", armKeyboard ? "keyboard" : "hotas", result);
+            }
+            bool releaseKeyboard = Input.GetKeyDown(weaponReleaseKey);
+            bool releaseHardware = inputRouter != null && inputRouter.Pressed(PilotAction.WeaponRelease);
+            if (releaseKeyboard || releaseHardware)
+            {
+                CommandResult result = missionDirector.ReleasePlayerWeapon();
+                SubmitResult(result);
+                NotifyPilotAction("weapon.release", releaseKeyboard ? "keyboard" : "hotas", result);
+            }
         }
 
         private PilotControlInput ReadPilotInput()
@@ -554,6 +634,7 @@ namespace FlightSim.Platform.Unity
                 if (inputRouter.TryReadThrottle(out float ht)) throttleNormalized = ht;
                 inputRouter.TryReadAxis(FlightAxis.WheelBrake, out hardwareBrake);
             }
+            if (IsExperimentActive) throttleNormalized = (float)experimentBaseline.throttleNormalized;
             latestPilotInput = new PilotInputAxes(pitch, roll, yaw);
             latestPilotControlInput = new PilotControlInput
             {
@@ -644,6 +725,17 @@ namespace FlightSim.Platform.Unity
             CommandSubmitted?.Invoke(result);
         }
 
+        private void NotifyPilotAction(string action, string source, CommandResult result)
+        {
+            PilotActionSubmitted?.Invoke(action, source, result);
+        }
+
+        public void ReportPilotAction(string action, string source, bool accepted, string message)
+        {
+            NotifyPilotAction(action, source,
+                accepted ? CommandResult.Success(message) : CommandResult.Rejected(3090, message));
+        }
+
         private static float ReadKeyAxis(KeyCode negative, KeyCode positive)
         {
             float value = 0f;
@@ -672,6 +764,11 @@ namespace FlightSim.Platform.Unity
             return systems.Electrical.BatteryOnline ||
                    systems.Electrical.GeneratorOnline ||
                    systems.Electrical.MainBusPowered;
+        }
+
+        private static bool IsOperationalAvionicsOn(in AircraftSystemsState systems)
+        {
+            return systems.Avionics.RadarEnabled || systems.Avionics.DataLinkEnabled;
         }
     }
 }

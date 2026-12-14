@@ -46,18 +46,14 @@ namespace FlightSim.Platform.Presentation.LowerDisplay
         public void Zoom(bool inward){RangeNm=Mathf.Clamp(RangeNm*(inward?.5f:2),5,80);}
         public static int Navigate(IList<MfdHit> hits,string current,Vector2 direction)
         {
-            int selected=-1;for(int i=0;i<hits.Count;i++)if(hits[i].Id==current&&hits[i].Enabled){selected=i;break;}
-            if(selected<0){for(int i=0;i<hits.Count;i++)if(hits[i].Enabled)return i;return -1;}
-            float best=float.MaxValue;int result=selected;Vector2 origin=hits[selected].Bounds.center;
-            for(int i=0;i<hits.Count;i++)
+            var indices=new List<int>();var bounds=new List<Rect>();int selected=-1;
+            for(int i=0;i<hits.Count;i++)if(hits[i].Enabled)
             {
-                if(i==selected||!hits[i].Enabled)continue;
-                Vector2 delta=hits[i].Bounds.center-origin;float forward=Vector2.Dot(delta,direction);
-                if(forward<=1)continue;float side=Mathf.Abs(delta.x*direction.y-delta.y*direction.x);
-                float score=forward+side*3+side*side/Mathf.Max(1,forward);
-                if(score<best){best=score;result=i;}
+                if(hits[i].Id==current)selected=indices.Count;
+                indices.Add(i);Rect r=hits[i].Bounds;bounds.Add(new Rect(r.x,-r.yMax,r.width,r.height));
             }
-            return result;
+            int next=FocusNavigation.Next(bounds,selected,new Vector2(direction.x,-direction.y));
+            return next<0?-1:indices[next];
         }
     }
 }

@@ -1,0 +1,20 @@
+{
+  "name": "FlightSim.Assessment",
+  "rootNamespace": "FlightSim.Platform.Assessment",
+  "references": [
+    "FlightSim.Contracts",
+    "FlightSim.Core",
+    "FlightSim.Integration",
+    "FlightSim.Missions",
+    "FlightSim.Unity"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

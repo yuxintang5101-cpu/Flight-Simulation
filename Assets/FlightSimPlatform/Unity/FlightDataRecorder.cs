@@ -132,7 +132,7 @@ namespace FlightSim.Platform.Unity
             try
             {
                 string baseDirectory = string.IsNullOrWhiteSpace(rootOverride)
-                    ? Path.Combine(Application.persistentDataPath, "FlightLogs")
+                    ? FlightSimOutputPaths.FlightLogs
                     : rootOverride;
                 baseDirectory = Path.GetFullPath(baseDirectory);
                 Directory.CreateDirectory(baseDirectory);

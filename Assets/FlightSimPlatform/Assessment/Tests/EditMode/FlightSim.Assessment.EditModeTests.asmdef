@@ -1,0 +1,26 @@
+{
+  "name": "FlightSim.Assessment.EditModeTests",
+  "rootNamespace": "FlightSim.Platform.Assessment.Tests",
+  "references": [
+    "FlightSim.Assessment",
+    "FlightSim.Contracts",
+    "FlightSim.Core",
+    "FlightSim.Unity"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ],
+  "versionDefines": [],
+  "noEngineReferences": false,
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "CapturedUtc": "2026-11-08T09:33:16.9567308Z",
+  "Source": "Windows WinMM joyGetDevCapsW plus present USB/HID devices",
+  "Devices": [
+    {
+      "Index": 0,
+      "Name": "Microsoft 电脑游戏杆驱动程序",
+      "VendorId": "0x044F",
+      "ProductId": "0x0402",
+      "ButtonCount": 19,
+      "AxisCount": 2,
+      "HasPovHat": true,
+      "ReportsFourDirectionPovCapability": true,
+      "ReportsContinuousPovAngleCapability": false,
+      "CapabilityFlags": 48,
+      "RegistryKey": "DINPUT.DLL"
+    },
+    {
+      "Index": 1,
+      "Name": "Microsoft 电脑游戏杆驱动程序",
+      "VendorId": "0x044F",
+      "ProductId": "0x0404",
+      "ButtonCount": 32,
+      "AxisCount": 5,
+      "HasPovHat": true,
+      "ReportsFourDirectionPovCapability": true,
+      "ReportsContinuousPovAngleCapability": false,
+      "CapabilityFlags": 55,
+      "RegistryKey": "DINPUT.DLL"
+    }
+  ],
+  "UsbHidDevices": [
+    {
+      "FriendlyName": "USB 输入设备",
+      "InstanceId": "USB\\VID_044F&PID_0404\\6&C1A2E2F&0&2"
+    },
+    {
+      "FriendlyName": "HID-compliant game controller",
+      "InstanceId": "HID\\VID_044F&PID_0404\\7&30E1D61F&1&0000"
+    },
+    {
+      "FriendlyName": "USB 输入设备",
+      "InstanceId": "USB\\VID_044F&PID_0402\\6&C1A2E2F&0&1"
+    },
+    {
+      "FriendlyName": "HID-compliant game controller",
+      "InstanceId": "HID\\VID_044F&PID_0402\\7&16483754&0&0000"
+    }
+  ],
+  "HatPressConfirmation": "Requires physical actuation test; POV capabilities do not identify a press switch.",
+  "Interpretation": "A continuous POV angle capability is a driver representation, not proof of two continuous X/Y axes."
+}

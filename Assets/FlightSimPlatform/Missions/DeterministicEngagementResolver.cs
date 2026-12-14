@@ -5,6 +5,24 @@ namespace FlightSim.Platform.Missions
 {
     public static class DeterministicEngagementResolver
     {
+        public const double MinimumRangeM = 1000.0;
+        public const double ShortRangeMaximumM = 22000.0;
+        public const double BeyondVisualRangeMaximumM = 80000.0;
+        public const double MinimumLockQualityNormalized = 0.5;
+
+        public static double GetMaximumRangeM(string weaponType)
+        {
+            return weaponType != null &&
+                   weaponType.IndexOf("AIM-9", StringComparison.OrdinalIgnoreCase) >= 0
+                ? ShortRangeMaximumM
+                : BeyondVisualRangeMaximumM;
+        }
+
+        public static bool IsWithinSupportedRange(string weaponType, double rangeM)
+        {
+            return rangeM >= MinimumRangeM && rangeM <= GetMaximumRangeM(weaponType);
+        }
+
         public static WeaponEngagementDecision Resolve(
             in WeaponEngagementRequest request,
             int seed,
@@ -14,11 +32,10 @@ namespace FlightSim.Platform.Missions
                 return Reject("No weapon is selected.");
             if (string.IsNullOrEmpty(request.Target.Value))
                 return Reject("No target is selected.");
-            bool shortRangeWeapon = request.WeaponType.IndexOf("AIM-9", StringComparison.OrdinalIgnoreCase) >= 0;
-            double maximumRangeM = shortRangeWeapon ? 22000.0 : 80000.0;
-            if (!(request.RangeM > 0.0) || request.RangeM > maximumRangeM)
+            double maximumRangeM = GetMaximumRangeM(request.WeaponType);
+            if (!IsWithinSupportedRange(request.WeaponType, request.RangeM))
                 return Reject("Target is outside the supported engagement range.");
-            if (request.LockQualityNormalized < 0.5)
+            if (request.LockQualityNormalized < MinimumLockQualityNormalized)
                 return Reject("Radar lock quality is insufficient.");
 
             double rangeFactor = Clamp01(1.0 - request.RangeM / maximumRangeM);
